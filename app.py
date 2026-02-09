@@ -3,7 +3,7 @@
 # Run: streamlit run app.py
 #
 # Dependencies:
-#   pip install streamlit pandas requests openai
+#   pip install streamlit pandas requests openai plotly
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from typing import Dict, Any, Optional, Tuple, List
 import pandas as pd
 import requests
 import streamlit as st
+import plotly.express as px
 
 from openai import OpenAI
 
@@ -671,6 +672,79 @@ if not hist_df.empty:
     )
 else:
     st.info("표시할 기록이 없습니다.")
+
+
+# =========================
+# Calendar heatmap
+# =========================
+st.divider()
+st.subheader("📅 달력형 달성률 히트맵")
+
+range_days = st.slider("표시할 범위 (일)", min_value=30, max_value=90, value=60, step=5)
+start_date = date.today() - timedelta(days=range_days - 1)
+date_range = [start_date + timedelta(days=i) for i in range(range_days)]
+
+rate_map: Dict[str, Optional[int]] = {}
+for d in date_range:
+    key = d.isoformat()
+    if key in records_map:
+        rate_map[key] = _calc_rate(records_map[key])
+    else:
+        rate_map[key] = 0
+
+range_df = pd.DataFrame(
+    {
+        "date": [d.isoformat() for d in date_range],
+        "achievement_rate": [rate_map[d.isoformat()] for d in date_range],
+    }
+)
+range_df["date"] = pd.to_datetime(range_df["date"])
+range_df["month"] = range_df["date"].dt.strftime("%Y-%m")
+range_df["day"] = range_df["date"].dt.day
+range_df["date_label"] = range_df["date"].dt.strftime("%Y-%m-%d")
+
+months = sorted(range_df["month"].unique())
+days = list(range(1, 32))
+
+pivot_rate = range_df.pivot_table(index="month", columns="day", values="achievement_rate", aggfunc="first")
+pivot_date = range_df.pivot_table(index="month", columns="day", values="date_label", aggfunc="first")
+
+pivot_rate = pivot_rate.reindex(index=months, columns=days)
+pivot_date = pivot_date.reindex(index=months, columns=days)
+
+customdata = []
+for month in months:
+    row = []
+    for day in days:
+        date_label = pivot_date.loc[month, day]
+        rate_value = pivot_rate.loc[month, day]
+        if pd.isna(date_label):
+            row.append({"date": "해당 없음", "rate": "기록 없음"})
+        else:
+            if pd.isna(rate_value):
+                rate_value = 0
+            row.append({"date": date_label, "rate": f"{int(rate_value)}%"})
+    customdata.append(row)
+
+fig = px.imshow(
+    pivot_rate,
+    color_continuous_scale="YlGnBu",
+    zmin=0,
+    zmax=100,
+    aspect="auto",
+)
+fig.update_traces(
+    customdata=customdata,
+    hovertemplate="날짜: %{customdata.date}<br>달성률: %{customdata.rate}<extra></extra>",
+)
+fig.update_layout(
+    coloraxis_colorbar_title="달성률(%)",
+    xaxis_title="일",
+    yaxis_title="월",
+    margin=dict(l=40, r=40, t=20, b=40),
+)
+
+st.plotly_chart(fig, use_container_width=True)
 
 
 # =========================
